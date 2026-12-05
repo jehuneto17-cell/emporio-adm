@@ -429,7 +429,7 @@ function App() {
             </div>
           </div>
           <button className="btn btn-outline" onClick={() => setShowPrint(true)}><IconPrinter size={16} /> Imprimir etiqueta</button>
-          {ORDER.status === 'Aguardando confirmação' && (
+          {['Pendente', 'Aguardando pagamento', 'Aguardando confirmação'].includes(ORDER.status) && (
             <button className="btn btn-primary" onClick={confirmarPagamento} disabled={confirmingPayment}
               style={{ background: '#2e7d32', borderColor: '#2e7d32' }}>
               {confirmingPayment ? <><span className="spinner" /> Confirmando...</> : <><IconCheck size={16} /> Confirmar pagamento</>}

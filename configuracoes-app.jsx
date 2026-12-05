@@ -264,7 +264,7 @@ function LojaTab({ accent, toast, saveAllRef }) {
           <Field label="Nome da loja" required><TextInput value={nome} onChange={setNome} placeholder="Nome da loja" /></Field>
           <Field label="CNPJ"><TextInput value={cnpj} onChange={setCnpj} placeholder="00.000.000/0001-00" /></Field>
           <Field label="E-mail de contato" required><TextInput value={email} onChange={setEmail} placeholder="email@loja.com" prefixIcon={IconMail} /></Field>
-          <Field label="WhatsApp / Telefone"><TextInput value={whatsapp} onChange={setWhatsapp} placeholder="(35) 99000-0000" /></Field>
+          <Field label="WhatsApp da loja (recebe os pedidos do app)"><TextInput value={whatsapp} onChange={setWhatsapp} placeholder="(35) 99000-0000" /></Field>
         </div>
         <Field label="Descrição da loja" full>
           <textarea className="input" rows={3} value={desc} maxLength={500} onChange={e => setDesc(e.target.value)}
