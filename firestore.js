@@ -117,8 +117,12 @@
 
   async function updateEstoqueProduto(id, novoEstoque) {
     try {
-      var status = novoEstoque === 0 ? 'Esgotado' : 'Ativo';
-      await db.collection('produtos').doc(id).update({
+      var ref = db.collection('produtos').doc(id);
+      var atual = await ref.get();
+      var statusAtual = atual.exists ? atual.data().status : 'Ativo';
+      // Zerou -> Esgotado. Voltou a ter estoque -> só sai de Esgotado; Inativo/Rascunho continuam como estão.
+      var status = novoEstoque === 0 ? 'Esgotado' : (statusAtual === 'Esgotado' ? 'Ativo' : (statusAtual || 'Ativo'));
+      await ref.update({
         stock: novoEstoque,
         status: status,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -131,12 +135,12 @@
 
   // ── PEDIDOS ────────────────────────────────────────────────────────────────
 
-  async function getPedidos() {
+  // Carrega os pedidos mais recentes (ordenado no servidor — sem orderBy, limit() traria os
+  // 200 mais ANTIGOS e pedidos novos sumiriam do painel). Filtra arquivados em memória.
+  async function carregarPedidos(arquivados) {
     try {
-      // Sem orderBy no servidor: pedidos sem campo createdAt (ex: criados manualmente)
-      // seriam silenciosamente omitidos por um orderBy('createdAt'). Ordenamos em memória.
-      var snap = await db.collection('pedidos').limit(200).get();
-      var mapped = snap.docs.map(function (doc) {
+      var snap = await db.collection('pedidos').orderBy('createdAt', 'desc').limit(300).get();
+      return snap.docs.map(function (doc) {
         var d = doc.data();
         return {
           id: doc.id,
@@ -148,7 +152,6 @@
           city: String(d.city || ''),
           total: d.total || 0,
           // d.items pode ser um array (novo app) ou um número (legado).
-          // Normalizamos sempre para o count numérico que o painel exibe.
           items: Array.isArray(d.items) ? d.items.length : (d.items || 0),
           date: d.createdAt ? tsToDate(d.createdAt) : (d.date || ''),
           time: d.createdAt ? tsToTime(d.createdAt) : (d.time || ''),
@@ -159,61 +162,16 @@
           products: Array.isArray(d.products) ? d.products : [],
           address: d.address || {},
           arquivado: !!d.arquivado,
-          _createdAtMs: d.createdAt && d.createdAt.seconds ? d.createdAt.seconds * 1000 : 0,
         };
-      });
-      mapped.sort(function(a, b) { return b._createdAtMs - a._createdAtMs; });
-      return mapped.filter(function(o) { return !o.arquivado; }).slice(0, 50).map(function(o) {
-        delete o._createdAtMs;
-        return o;
-      });
+      }).filter(function (o) { return o.arquivado === arquivados; }).slice(0, 50);
     } catch (e) {
-      console.warn('[DB.getPedidos]', e.code || e.message);
+      console.warn('[DB.carregarPedidos]', e.code || e.message);
       return [];
     }
   }
 
-  async function getPedidosArquivados() {
-    try {
-      // Sem orderBy no servidor: pedidos sem campo createdAt seriam omitidos
-      // silenciosamente por um orderBy('createdAt'). Ordenamos em memória.
-      var snap = await db.collection('pedidos').limit(200).get();
-      var mapped = snap.docs.map(function (doc) {
-        var d = doc.data();
-        return {
-          id: doc.id,
-          uid: d.uid || null,
-          number: d.number || doc.id,
-          customer: String(d.customer || ''),
-          initials: String(d.initials || ''),
-          tint: d.tint || '#a85a32',
-          city: String(d.city || ''),
-          total: d.total || 0,
-          // d.items pode ser um array (novo app) ou um número (legado).
-          // Normalizamos sempre para o count numérico que o painel exibe.
-          items: Array.isArray(d.items) ? d.items.length : (d.items || 0),
-          date: d.createdAt ? tsToDate(d.createdAt) : (d.date || ''),
-          time: d.createdAt ? tsToTime(d.createdAt) : (d.time || ''),
-          status: String(d.status || 'Aguardando pagamento'),
-          payment: String(d.payment || ''),
-          shipping: String(d.shipping || ''),
-          freight: d.freight || 0,
-          products: Array.isArray(d.products) ? d.products : [],
-          address: d.address || {},
-          arquivado: !!d.arquivado,
-          _createdAtMs: d.createdAt && d.createdAt.seconds ? d.createdAt.seconds * 1000 : 0,
-        };
-      });
-      mapped.sort(function(a, b) { return b._createdAtMs - a._createdAtMs; });
-      return mapped.filter(function(o) { return o.arquivado; }).slice(0, 50).map(function(o) {
-        delete o._createdAtMs;
-        return o;
-      });
-    } catch (e) {
-      console.warn('[DB.getPedidosArquivados]', e.code || e.message);
-      return [];
-    }
-  }
+  function getPedidos() { return carregarPedidos(false); }
+  function getPedidosArquivados() { return carregarPedidos(true); }
 
   async function getPedido(id) {
     try {
@@ -256,10 +214,30 @@
   async function updateStatusPedido(id, status, uid) {
     try {
       var now = firebase.firestore.FieldValue.serverTimestamp();
-      await db.collection('pedidos').doc(id).update({
-        status: status,
-        updatedAt: now,
-      });
+      var extra = {};
+
+      // Cancelou um pedido que já tinha baixado estoque: devolve as unidades (uma única vez).
+      if (status === 'Cancelado') {
+        var snap = await db.collection('pedidos').doc(id).get();
+        var ped = snap.exists ? snap.data() : null;
+        if (ped && ped.estoqueBaixado === true) {
+          var itens = Array.isArray(ped.products) ? ped.products : [];
+          for (var i = 0; i < itens.length; i++) {
+            if (!itens[i].productId) continue;
+            try {
+              var pRef = db.collection('produtos').doc(itens[i].productId);
+              var pDoc = await pRef.get();
+              if (!pDoc.exists) continue;
+              await updateEstoqueProduto(itens[i].productId, (pDoc.data().stock || 0) + (itens[i].q || 1));
+            } catch (err) {
+              console.warn('[DB.updateStatusPedido] não devolveu estoque de', itens[i].productId, err.code || err.message);
+            }
+          }
+          extra.estoqueBaixado = false;
+        }
+      }
+
+      await db.collection('pedidos').doc(id).update(Object.assign({ status: status, updatedAt: now }, extra));
       if (uid) {
         await db.collection('users').doc(uid).collection('orders').doc(id).update({
           status: status,
@@ -307,11 +285,27 @@
 
   // ── CLIENTES ───────────────────────────────────────────────────────────────
 
+  // Pedidos que contam como venda: pagos em diante (fora cancelados e os que ainda esperam pagamento).
+  var STATUS_SEM_VENDA = ['Pendente', 'Aguardando pagamento', 'Aguardando confirmação', 'Cancelado'];
+
   async function getClientes() {
     try {
-      var snap = await db.collection('clientes').orderBy('name').get();
-      return snap.docs.map(function (doc) {
+      var results = await Promise.all([
+        db.collection('clientes').orderBy('name').get(),
+        db.collection('pedidos').orderBy('createdAt', 'desc').limit(1000).get(),
+      ]);
+      var porUid = {};
+      results[1].docs.forEach(function (doc) {
+        var p = doc.data();
+        if (!p.uid || STATUS_SEM_VENDA.indexOf(p.status) !== -1) return;
+        var acc = porUid[p.uid] || (porUid[p.uid] = { orders: 0, spent: 0, last: '' });
+        acc.orders += 1;
+        acc.spent += Number(p.total) || 0;
+        if (!acc.last && p.createdAt) acc.last = tsToDate(p.createdAt); // mais recente primeiro
+      });
+      return results[0].docs.map(function (doc) {
         var d = doc.data();
+        var v = porUid[doc.id] || { orders: 0, spent: 0, last: '' };
         return {
           id: doc.id,
           name: d.name || '',
@@ -320,11 +314,11 @@
           email: d.email || '',
           phone: d.phone || '',
           city: d.city || '',
-          orders: d.orders || 0,
-          spent: d.spent || 0,
+          orders: v.orders,
+          spent: v.spent,
           since: d.since || '',
-          tier: d.tier || 'Novo',
-          last: d.last || '',
+          tier: v.orders > 0 ? 'Cliente' : 'Novo', // painel só distingue 'Novo' dos demais
+          last: v.last || d.last || '',
         };
       });
     } catch (e) {
@@ -846,6 +840,18 @@
         pagamentoConfirmadoEm: firebase.firestore.FieldValue.serverTimestamp(),
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
       });
+
+      // Conta o uso do cupom (o limite de usos do cupom é checado no app).
+      if (pedido.coupon) {
+        try {
+          var cq = await db.collection('cupons').where('code', '==', pedido.coupon).limit(1).get();
+          if (!cq.empty) {
+            await cq.docs[0].ref.update({ uses: firebase.firestore.FieldValue.increment(1) });
+          }
+        } catch (e) {
+          console.warn('[DB.confirmarPagamentoPedido] falha ao contar uso do cupom', e.code || e.message);
+        }
+      }
 
       // Sincroniza status com a subcoleção do app do cliente, se houver uid.
       if (pedido.uid) {

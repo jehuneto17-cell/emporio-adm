@@ -389,3 +389,15 @@ function App() {
 | 2026-09-01 | `app.jsx`: corrigida página de Produtos que ficava presa numa página de paginação inexistente (ex: "29–29 de 29 produtos" e tabela vazia com "Nenhum produto cadastrado", mesmo com os cards do topo mostrando 260/15/40 corretamente) — `page` nunca era corrigido quando `filtered` encolhia (troca de filtro, ou carregamento assíncrono do Firestore com menos itens que a sessão anterior), então o slice da tabela ficava além do fim do array. Adicionado `safePage = Math.min(page, totalPages)`, usado no slice e na exibição "X–Y de Z"; `Pagination` recebe `safePage` em vez de `page`. |
 | 2026-09-01 | Mesmo bug de paginação (página presa em branco após filtro reduzir o total) corrigido em `pedidos-app.jsx`, `clientes-app.jsx`, `cupons-app.jsx` e `estoque-app.jsx` — todas usavam `page` direto no `.slice()`/exibição/botões sem checar contra `totalPages`. Mesmo padrão `safePage = Math.min(page, totalPages)` aplicado nas 4. Pendente (não corrigido): `order-detail-app.jsx` lê `order.timeline` para o card "Histórico de status", mas nenhum lugar do código grava esse campo no Firestore — card sempre vazio para todo pedido. |
 | 2026-09-01 | `app.jsx`: larguras das colunas da tabela de Produtos ajustadas (`colgroup` de `ProductsTable`) — coluna "Produto" antes era flexível (`<col />`, crescia sem limite e espremia o resto), fixada em 260px; Categoria 150→190, Status 130→150, Ações 160→170, para acomodar melhor o badge de categoria (que quebrava em várias linhas) em telas largas. Só CSS de largura, sem mudança de lógica. |
+
+---
+
+## Sessão 2026-12-05 — revisão geral (fábrica)
+
+**Corrigido em `firestore.js` (NÃO commitado):**
+- `getPedidos`/`getPedidosArquivados` usavam `limit(200)` sem ordem: com ids por `Date.now()` traziam os 200 mais ANTIGOS, pedidos novos sumiriam do painel depois do 200º. Agora `orderBy('createdAt','desc')` num carregador só.
+- `getClientes` calcula pedidos/total gasto/último pedido a partir dos pedidos reais (nada gravava esses campos, a tela mostrava 0).
+- `updateEstoqueProduto` não reativa mais produto `Inativo` ao mexer no estoque.
+- Cancelar pedido com estoque já baixado devolve as unidades (`estoqueBaixado` volta a false).
+- Confirmar pagamento passa a contar o uso do cupom (`uses`).
+- `FIRESTORE_RULES.md` agora traz as regras novas (ainda NÃO publicadas — iguais ao `firestore.rules` do app mobile).

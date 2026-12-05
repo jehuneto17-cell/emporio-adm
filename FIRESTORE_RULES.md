@@ -8,7 +8,7 @@
 4. Cole o bloco abaixo (ou edite só a linha necessária)
 5. Clique em **Publicar**
 
-> Este arquivo reflete as regras **realmente publicadas** no Firebase Console (verificado em 2026-08-21). Não é um rascunho — é a fonte da verdade sincronizada manualmente sempre que as regras mudam no Console.
+> Este arquivo reflete as regras **realmente publicadas** no Firebase Console (verificado em 2026-08-21; versão de 2026-12-05 abaixo AINDA NÃO PUBLICADA — publicar no Console). Não é um rascunho — é a fonte da verdade sincronizada manualmente sempre que as regras mudam no Console.
 
 ---
 
@@ -31,8 +31,8 @@ service cloud.firestore {
       return request.resource.data.keys().hasAll(fields);
     }
 
-    // Lista de status que um CLIENTE (não-admin) tem permissão de gravar.
-    // 'Pago' e 'Confirmado' NÃO estão aqui de propósito: só o admin confirma.
+    // Status que um CLIENTE (não-admin) pode gravar. 'Pago' e 'Confirmado' ficam de fora
+    // de propósito: só o admin ou o servidor (api/criar-pagamento-cartao) confirmam pagamento.
     function statusPermitidoCliente() {
       return request.resource.data.status in [
         'Pendente',
@@ -42,6 +42,12 @@ service cloud.firestore {
       ];
     }
 
+    // Cliente não pode mexer em valor, dono nem itens de um pedido que já existe.
+    function pedidoIntacto() {
+      return request.resource.data.total == resource.data.total
+        && request.resource.data.uid == resource.data.uid;
+    }
+
     match /banners/{id} {
       allow read: if true;
       allow write: if isAdmin();
@@ -49,7 +55,10 @@ service cloud.firestore {
     match /produtos/{productId} {
       allow read: if true;
       allow create: if isAdmin() && hasFields(['name', 'price', 'category']);
-      allow update, delete: if isAdmin();
+      // Cliente logado só pode atualizar a média de avaliação (rating/reviewCount).
+      allow update: if isAdmin()
+        || (isAuth() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount']));
+      allow delete: if isAdmin();
       match /reviews/{uid} {
         allow read: if true;
         allow create, update: if isOwner(uid);
@@ -60,36 +69,31 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
-
-    // Leitura liberada para qualquer autenticado — o app do cliente precisa
-    // ler a chave PIX + QR de configuracoes/pagamento. Escrita só admin.
     match /configuracoes/{id} {
       allow read: if isAuth();
       allow write: if isAdmin();
     }
-
     match /cupons/{id} {
       allow read: if isAuth();
       allow write: if isAdmin();
     }
 
-    // ESPELHO ADMIN (raiz):
-    // - admin: pode tudo, incluindo excluir permanentemente (usado pela aba
-    //   Arquivados do painel — DB.deletePedido)
-    // - cliente dono: só pode atualizar se o novo status estiver na lista
-    //   permitida (impede o cliente de marcar o próprio pedido como 'Pago')
+    // ESPELHO ADMIN (raiz) — lido pelo painel.
     match /pedidos/{pedidoId} {
-      allow create: if isAuth();
+      allow create: if isAuth() && request.resource.data.uid == request.auth.uid && statusPermitidoCliente();
       allow read: if isAuth() && (resource.data.uid == request.auth.uid || isAdmin());
       allow update: if isAdmin()
-        || (isAuth() && resource.data.uid == request.auth.uid && statusPermitidoCliente());
+        || (isAuth() && resource.data.uid == request.auth.uid && statusPermitidoCliente() && pedidoIntacto());
       allow delete: if isAdmin();
     }
 
     match /clientes/{uid} {
       allow read: if isOwner(uid) || isAdmin();
-      allow create, update: if isOwner(uid);
-      allow delete: if false;
+      allow create: if isOwner(uid);
+      // Cliente só atualiza contato; orders/spent/tier são do admin.
+      allow update: if isAdmin()
+        || (isOwner(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'email', 'phone', 'city', 'updatedAt']));
+      allow delete: if isOwner(uid) || isAdmin();
     }
     match /users/{uid} {
       allow read: if isOwner(uid) || isAdmin();
@@ -100,20 +104,13 @@ service cloud.firestore {
       match /favorites/{itemId} {
         allow read, write: if isOwner(uid);
       }
-
-      // PEDIDO DO CLIENTE (subcoleção lida pelo app mobile):
-      // - admin: pode tudo (confirmar pagamento, mudar pra 'Pago', etc.)
-      // - cliente dono: só pode atualizar se o novo status estiver na lista
-      //   permitida (pode anexar comprovante e ir pra 'Aguardando
-      //   confirmação', mas nunca 'Pago')
       match /orders/{orderId} {
         allow read: if isOwner(uid) || isAdmin();
-        allow create: if isOwner(uid);
+        allow create: if isOwner(uid) && statusPermitidoCliente();
         allow update: if isAdmin()
-          || (isOwner(uid) && statusPermitidoCliente());
+          || (isOwner(uid) && statusPermitidoCliente() && request.resource.data.total == resource.data.total);
         allow delete: if false;
       }
-
       match /addresses/{addressId} {
         allow read, write: if isOwner(uid);
       }
