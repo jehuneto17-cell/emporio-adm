@@ -8,7 +8,7 @@
 4. Cole o bloco abaixo (ou edite só a linha necessária)
 5. Clique em **Publicar**
 
-> Este arquivo reflete as regras **realmente publicadas** no Firebase Console (verificado em 2026-08-21; versão de 2026-12-05 abaixo AINDA NÃO PUBLICADA — publicar no Console). Não é um rascunho — é a fonte da verdade sincronizada manualmente sempre que as regras mudam no Console.
+> Este arquivo reflete as regras **realmente publicadas** no Firebase Console (publicado em 2026-12-05 via `firebase deploy --only firestore:rules`). Não é um rascunho — é a fonte da verdade sincronizada manualmente sempre que as regras mudam no Console.
 
 ---
 
